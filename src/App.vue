@@ -24,9 +24,7 @@ import UnicycleRun from './experiences/unicycle/Run.vue'
 type Experience = {
   id: string
   label: string
-  /** On its own canvas, with the mouse: no camera, music or projection. */
   configure: Component
-  /** The saved settings, played with live input through the placements. */
   run: Component
 }
 
@@ -158,8 +156,7 @@ onUnmounted(() => {
     <button type="button" @click="toggleFullscreen">fullscreen (f)</button>
   </Menu>
 
-  <!-- Only the shown view is mounted. Leaving a view unmounts it, which releases
-       its camera, model, audio and draw loop: no view sees another's data. -->
+  <!-- Only the shown view is mounted, so leaving it releases its camera, audio and draw loop. -->
   <template v-if="view.kind === 'experience'">
     <section v-if="view.mode === 'configure'" class="panel">
       <component :is="view.experience.configure" :key="active" />

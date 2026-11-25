@@ -17,7 +17,7 @@ import {
 } from 'vue'
 import { loadSettings, saveSettings } from './persisted'
 
-// Not in git: the postinstall script downloads it.
+// Not committed. Fetched into public/models before the app can load it.
 const MODEL_URL = `${import.meta.env.BASE_URL}models/pose_landmarker_lite.task`
 const DEVICE_KEY = 'warp:camera-device'
 const DETECTION_KEY = 'warp:detection'

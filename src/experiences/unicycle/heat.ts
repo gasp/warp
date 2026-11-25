@@ -4,7 +4,6 @@ import type { Rgb } from '../../lib/neon'
 export type Stop = [number, Rgb]
 
 export const PALETTES = {
-  /** A thermal camera's: black, violet, magenta, red, orange, yellow, white. */
   thermal: [
     [0, [0, 0, 0]],
     [0.15, [35, 0, 80]],
@@ -14,7 +13,6 @@ export const PALETTES = {
     [0.9, [255, 225, 60]],
     [1, [255, 255, 230]]
   ],
-  /** Embers to flame: black, deep red, red, orange, yellow, white. */
   fire: [
     [0, [0, 0, 0]],
     [0.2, [85, 0, 0]],
@@ -26,7 +24,7 @@ export const PALETTES = {
 } satisfies Record<string, Stop[]>
 export type PaletteName = keyof typeof PALETTES
 
-/** The stops of the palette called `name`, or the thermal one. */
+/** The named palette, or the thermal one when `name` is unknown. */
 export const paletteStops = (name: string): Stop[] =>
   name in PALETTES ? PALETTES[name as PaletteName] : PALETTES.thermal
 

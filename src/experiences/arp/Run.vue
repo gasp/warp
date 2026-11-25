@@ -14,7 +14,6 @@ const RESOLUTION = 2
 // How long the circle takes to close most of the gap to the nose.
 const FOLLOW = 0.25
 
-// The figure fills the tape, at its ratio and at the Configure canvas's height.
 const { stage, cameraToStage, poses, paneContainer } = useRun('Arp', HEIGHT)
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -24,7 +23,7 @@ let centre: Point = {
   x: stage.value.width * HOME.x,
   y: stage.value.height * HOME.y
 }
-/** Latest nose, clamped to the stage. The circle eases towards it. */
+/** Latest nose, clamped to the stage. */
 let destination: Point | null = null
 
 const clamp = (n: number, min: number, max: number) =>
@@ -47,7 +46,7 @@ watch(poses, next => {
   const nose = noses.reduce((a, b) =>
     getDistance(a, centre) <= getDistance(b, centre) ? a : b
   )
-  // Kept on the stage, as the mouse keeps it on the canvas in Configure.
+  // Kept on the stage, where it can always be reached.
   const { width, height } = stage.value
   destination = { x: clamp(nose.x, 0, width), y: clamp(nose.y, 0, height) }
 })

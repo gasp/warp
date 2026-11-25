@@ -1,5 +1,3 @@
-// Downloads the MediaPipe models into public/models/ (gitignored) so the app
-// runs offline. Runs on postinstall; files already on disk are skipped.
 import { existsSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 

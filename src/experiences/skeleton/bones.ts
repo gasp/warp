@@ -5,7 +5,6 @@ import { parseColor, strokeNeon } from '../../lib/neon'
 import { bodyCentre, bodyScale } from '../../lib/pose'
 import type { Projector } from '../../lib/projector'
 
-/** The Configure canvas. The Run tab's stage keeps its height. */
 export const WIDTH = 800
 export const HEIGHT = 600
 
@@ -55,12 +54,6 @@ export function straightBones(pose: Point[]): Bone[] {
   )
 }
 
-/**
- * Eases `bones` for `dt` seconds towards the straight bones of `pose`, whose
- * body scale is `scale`. Their ends stay on the joints and the points between
- * lag behind, the middle the most, so a moving bone bends and straightens
- * back once it stops.
- */
 export function bendBones(
   bones: Bone[],
   pose: Point[],
@@ -81,11 +74,7 @@ export function bendBones(
   })
 }
 
-/**
- * The bodies of `poses`. Each carries on the bones of the nearest body in
- * `previous`, since pose order is not kept from one detection to the next;
- * a pose with none near starts straight.
- */
+/** Pose order changes between detections, so each pose keeps the nearest previous bones. */
 export function trackBodies(
   previous: Body[],
   poses: Point[][],

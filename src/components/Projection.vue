@@ -3,10 +3,6 @@ import { computed } from 'vue'
 import { getHomography, rectQuad, toCssMatrix3d, type Quad } from '../lib/homography'
 import { projection, useViewport } from '../lib/projection'
 
-/**
- * Fills the viewport and warps the default slot, laid out at width × height
- * px, onto `projection.corners`.
- */
 const { width, height } = defineProps<{ width: number; height: number }>()
 
 const viewport = useViewport()

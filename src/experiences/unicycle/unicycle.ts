@@ -227,7 +227,7 @@ export function frameLines({ pose, scale, hub, saddle }: Unicycle): Point[][] {
   ]
 }
 
-/** The frame, then the body over it, as neon lines. The wheel is the heat. */
+/** Frame and body. The wheel is drawn as heat, not here. */
 export function drawRider(
   ctx: CanvasRenderingContext2D,
   rider: Rider,

@@ -26,7 +26,7 @@ export type NeonStyle = {
   width: number
   /** Blur radius of the glow around the line. */
   halo: number
-  /** Opacity of the glow, 0 to 1. */
+  /** Glow opacity, from 0 to 1. */
   glow: number
 }
 
