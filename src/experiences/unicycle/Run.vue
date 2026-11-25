@@ -17,14 +17,10 @@ import {
 
 // Saved by the Configure tab.
 const settings = persisted(SETTINGS_KEY, DEFAULTS)
-const {
-  viewport,
-  poses,
-  paneContainer,
-  stage,
-  cameraToStage,
-  stageToViewport
-} = useRun('Unicycle', HEIGHT)
+const { viewport, poses, stage, cameraToStage, stageToViewport } = useRun(
+  'Unicycle',
+  HEIGHT
+)
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const canvasSize = computed(() => {

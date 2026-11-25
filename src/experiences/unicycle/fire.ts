@@ -28,7 +28,7 @@ export class FireLayer {
   private readonly picture = context2d()
   private image = new ImageData(1, 1)
   private palette = ''
-  private colours = new Uint8ClampedArray(256 * 4)
+  private colours: Uint8ClampedArray = new Uint8ClampedArray(256 * 4)
 
   /**
    * Lays the cells over a `width` × `height` px canvas that shows `scale`

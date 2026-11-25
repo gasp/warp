@@ -16,8 +16,10 @@ import {
 
 // Saved by the Configure tab.
 const settings = persisted(SETTINGS_KEY, DEFAULTS)
-const { viewport, poses, paneContainer, cameraToStage, stageToViewport } =
-  useRun('Skeleton', HEIGHT)
+const { viewport, poses, cameraToStage, stageToViewport } = useRun(
+  'Skeleton',
+  HEIGHT
+)
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const canvasSize = computed(() => {

@@ -10,8 +10,10 @@ import { DEFAULTS, HEIGHT, SETTINGS_KEY, drawHoops } from './hoops'
 
 // Saved by the Configure tab.
 const settings = persisted(SETTINGS_KEY, DEFAULTS)
-const { viewport, poses, paneContainer, cameraToStage, stageToViewport } =
-  useRun('Hula hoop', HEIGHT)
+const { viewport, poses, cameraToStage, stageToViewport } = useRun(
+  'Hula hoop',
+  HEIGHT
+)
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const canvasSize = computed(() => {

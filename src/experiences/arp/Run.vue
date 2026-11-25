@@ -14,7 +14,7 @@ const RESOLUTION = 2
 // How long the circle takes to close most of the gap to the nose.
 const FOLLOW = 0.25
 
-const { stage, cameraToStage, poses, paneContainer } = useRun('Arp', HEIGHT)
+const { stage, cameraToStage, poses } = useRun('Arp', HEIGHT)
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 

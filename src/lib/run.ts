@@ -1,5 +1,5 @@
 import { Pane } from 'tweakpane'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { addCameraButton, useCamera } from './camera'
 import { cameraPlacement } from './camera-placement'
 import {
@@ -23,7 +23,8 @@ import { projection, stageSize, useViewport } from './projection'
 export function useRun(title: string, stageHeight: number) {
   const viewport = useViewport()
   const tracking = useCamera()
-  const paneContainer = ref<HTMLElement | null>(null)
+  // The Run templates bind this with ref="paneContainer".
+  const paneContainer = useTemplateRef<HTMLElement>('paneContainer')
   let pane: Pane | null = null
 
   const stage = computed(() => stageSize(projection.ratio, stageHeight))
@@ -62,7 +63,6 @@ export function useRun(title: string, stageHeight: number) {
   return {
     viewport,
     poses: tracking.poses,
-    paneContainer,
     stage,
     cameraToStage: toStage,
     stageToViewport: toViewport
