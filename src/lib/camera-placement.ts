@@ -20,12 +20,13 @@ function load(): CameraPlacement {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
     return {
       corners: isQuad(saved?.corners) ? saved.corners : tapeCorners(),
-      mirrored: saved?.mirrored === true
+      mirrored: saved?.mirrored === true,
+      zoom: Number.isFinite(saved?.zoom) && saved.zoom >= 1 ? saved.zoom : 1
     }
   } catch {
     // unreadable or blocked storage: fall through to defaults
   }
-  return { corners: tapeCorners(), mirrored: false }
+  return { corners: tapeCorners(), mirrored: false, zoom: 1 }
 }
 
 export const cameraPlacement = reactive<CameraPlacement>(load())

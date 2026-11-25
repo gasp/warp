@@ -1,11 +1,18 @@
 import type { Point } from './geometry'
-import { applyHomography as apply, isConvexQuad, type Quad } from './homography'
+import {
+  applyHomography as apply,
+  isConvexQuad,
+  rectQuad,
+  type Quad
+} from './homography'
 import {
   UNIT_SQUARE,
+  cameraToStage,
   cameraToViewport,
   cameraToWall,
   isProjectable,
   mapQuad,
+  stageToViewport,
   viewportToWall,
   wallToViewport,
   type CameraPlacement
@@ -32,7 +39,8 @@ const camera: CameraPlacement = {
     { x: 1.3, y: 1.25 },
     { x: -0.2, y: 1.1 }
   ],
-  mirrored: false
+  mirrored: false,
+  zoom: 1
 }
 const samples: Point[] = [
   { x: 0, y: 0 },
@@ -65,7 +73,7 @@ UNIT_SQUARE.forEach((frameCorner, i) =>
 )
 
 const filling = cameraToViewport(
-  { corners: UNIT_SQUARE, mirrored: false },
+  { corners: UNIT_SQUARE, mirrored: false, zoom: 1 },
   tapePx
 )!
 UNIT_SQUARE.forEach((frameCorner, i) =>
@@ -115,6 +123,72 @@ for (const px of pixels) {
 check(
   isConvexQuad(mapQuad(toViewport, camera.corners)),
   'camera quad stays convex in the viewport'
+)
+
+const stage = { width: 1067, height: 800 }
+const toStage = cameraToStage(camera, stage)!
+const fromStage = stageToViewport(stage, tapePx)!
+check(toStage !== null && fromStage !== null, 'stage mappings solve')
+UNIT_SQUARE.forEach((frameCorner, i) =>
+  check(
+    near(apply(toStage, frameCorner), {
+      x: camera.corners[i].x * stage.width,
+      y: camera.corners[i].y * stage.height
+    }),
+    `frame corner ${i} lands on the stage where its wall corner is`
+  )
+)
+rectQuad(stage.width, stage.height).forEach((stageCorner, i) =>
+  check(
+    near(apply(fromStage, stageCorner), tapePx[i]),
+    `stage corner ${i} is on the tape`
+  )
+)
+for (const p of samples) {
+  check(
+    near(apply(fromStage, apply(toStage, p)), apply(composed, p)),
+    `camera → stage → viewport matches camera → viewport at ${p.x},${p.y}`
+  )
+}
+const mirroredStage = cameraToStage({ ...camera, mirrored: true }, stage)!
+check(
+  near(apply(mirroredStage, { x: 1, y: 0 }), {
+    x: camera.corners[0].x * stage.width,
+    y: camera.corners[0].y * stage.height
+  }),
+  'mirroring holds on the stage'
+)
+
+// Zoomed 2×, the corners hold the centre half of the frame and the rest
+// carries on beyond them.
+const zoomed = cameraToWall({ corners: UNIT_SQUARE, mirrored: false, zoom: 2 })!
+const crop = rectQuad(0.5, 0.5).map(p => ({ x: p.x + 0.25, y: p.y + 0.25 }))
+crop.forEach((cropCorner, i) =>
+  check(
+    near(apply(zoomed, cropCorner), UNIT_SQUARE[i]),
+    `zoomed crop corner ${i} lands on corner ${i}`
+  )
+)
+check(
+  near(apply(zoomed, { x: 0, y: 0 }), { x: -0.5, y: -0.5 }),
+  'zoomed frame corner lands beyond the corners'
+)
+check(
+  near(apply(zoomed, { x: 0.5, y: 0.5 }), { x: 0.5, y: 0.5 }),
+  'zoom keeps the frame centre in place'
+)
+const zoomedSkewed = cameraToWall({ ...camera, zoom: 2 })!
+for (const p of samples) {
+  const q = { x: 0.25 + p.x / 2, y: 0.25 + p.y / 2 }
+  check(
+    near(apply(zoomedSkewed, q), apply(toWall, p)),
+    `zoom 2 maps crop point ${q.x},${q.y} as zoom 1 maps ${p.x},${p.y}`
+  )
+}
+const zoomedMirrored = cameraToWall({ ...camera, mirrored: true, zoom: 2 })!
+check(
+  near(apply(zoomedMirrored, { x: 0.75, y: 0.25 }), camera.corners[0]),
+  'mirrored zoomed crop shows its top-right at corner 1'
 )
 
 // Side edges meet at (500, -100), so the horizon is the line y = -100.

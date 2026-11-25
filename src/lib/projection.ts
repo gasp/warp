@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { Quad } from './homography'
+import type { Size } from './mapping'
 
 /** Aspect ratios offered for the taped area on the wall. */
 export const RATIOS = [
@@ -16,6 +17,12 @@ type ProjectionState = {
   ratio: RatioLabel
   /** Where the content's corners land, normalized to the viewport. */
   corners: Quad
+}
+
+/** A drawing area shaped like the tape, `height` px tall. */
+export function stageSize(ratio: RatioLabel, height: number): Size {
+  const { w, h } = RATIOS.find(r => r.label === ratio)!
+  return { width: Math.round((height * w) / h), height }
 }
 
 /** A centred, unskewed rectangle of the given ratio, normalized to the viewport. */

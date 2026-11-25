@@ -106,17 +106,27 @@ const feedTransform = computed(() => {
   return m && toCssMatrix3d(composeHomographies(FEED_TO_FRAME, m))
 })
 
+// Only the crop between the handles is shown: with a zoom, the rest of the
+// frame is still mapped (its poses count) but stays out of the way.
+const feedClip = computed(
+  () => `inset(${Math.max(0, 50 - 50 / cameraPlacement.zoom)}%)`
+)
+
 const skeleton = computed(() => {
   const m = frameToViewport.value
   const pose = poses.value[0]
   if (!m || !pose) return null
-  const points = pose.map(landmark => applyHomography(m, landmark))
+  // With a zoom, the frame reaches past the crop and may cross the horizon.
+  const centre = { x: 0.5, y: 0.5 }
+  const points = pose.map(landmark =>
+    isProjectable(m, landmark, centre) ? applyHomography(m, landmark) : null
+  )
   const bones = PoseLandmarker.POSE_CONNECTIONS.map(({ start, end }) => {
     const a = points[start]
     const b = points[end]
-    return `M${a.x} ${a.y}L${b.x} ${b.y}`
+    return a && b ? `M${a.x} ${a.y}L${b.x} ${b.y}` : ''
   }).join('')
-  return { points, bones }
+  return { points: points.filter(p => p !== null), bones }
 })
 
 watchEffect(
@@ -266,6 +276,12 @@ function createPane(container: HTMLElement): Pane {
     () => (device.options = deviceOptions())
   )
   cameraFolder.addBinding(cameraPlacement, 'mirrored')
+  // The handles stay put, so the feed grows around them: zoom, then align.
+  cameraFolder.addBinding(cameraPlacement, 'zoom', {
+    min: 1,
+    max: 4,
+    step: 0.1
+  })
   cameraFolder.addBinding(cameraView, 'video')
   cameraFolder.addBinding(cameraView, 'opacity', { min: 0, max: 1, step: 0.05 })
   cameraFolder.addBinding(cameraView, 'skeleton')
@@ -363,6 +379,7 @@ onUnmounted(() => {
           width: `${FEED_SIZE}px`,
           height: `${FEED_SIZE}px`,
           transform: feedTransform,
+          clipPath: feedClip,
           opacity: cameraView.opacity
         }"
         autoplay

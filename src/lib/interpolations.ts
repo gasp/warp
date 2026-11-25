@@ -4,6 +4,18 @@
 export const lerp = (a: number, b: number, t: number) => a + t * (b - a)
 
 /**
+ * Moves from `from` towards `to` over `dt` seconds. The step is a share of
+ * the gap still left, so it slows as it arrives and never passes `to`.
+ * `seconds` is how long closing most of the gap takes; 0 arrives at once.
+ */
+export const easeTowards = (
+  from: number,
+  to: number,
+  dt: number,
+  seconds: number
+) => (seconds <= 0 ? to : lerp(from, to, 1 - Math.exp(-dt / seconds)))
+
+/**
  * Inverse Linar Interpolation, get the fraction between `a` and `b` on which `v` resides.
  */
 export const inLerp = (a: number, b: number, v: number) => (v - a) / (b - a)
