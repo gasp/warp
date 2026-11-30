@@ -15,14 +15,36 @@ export function getHomography(src: Quad, dst: Quad): Homography | null {
   if (turns(src).includes(0) || turns(dst).includes(0)) return null
   // u = (a x + b y + c) / (g x + h y + 1), same for v with d e f:
   // two linear equations per corner, 8 unknowns.
-  const rows: number[][] = []
-  for (let i = 0; i < 4; i++) {
-    const { x, y } = src[i]
-    const { x: u, y: v } = dst[i]
-    rows.push([x, y, 1, 0, 0, 0, -x * u, -y * u, u])
-    rows.push([0, 0, 0, x, y, 1, -x * v, -y * v, v])
-  }
-  const solution = solve(rows)
+  const solution = solve(src.flatMap((p, i) => equations(p, dst[i])))
+  return solution && [...solution, 1]
+}
+
+/** The two equations one `from` → `to` match puts on the 8 unknowns. */
+function equations({ x, y }: Point, { x: u, y: v }: Point): number[][] {
+  return [
+    [x, y, 1, 0, 0, 0, -x * u, -y * u, u],
+    [0, 0, 0, x, y, 1, -x * v, -y * v, v]
+  ]
+}
+
+/**
+ * Least-squares homography through any number of `from` → `to` matches; null
+ * with fewer than 4 or when they do not pin one down (all on a line, say).
+ * Meant for coordinates around the unit square: the normal equations would
+ * lose too much precision on pixel-sized ones.
+ */
+export function fitHomography(
+  matches: { from: Point; to: Point }[]
+): Homography | null {
+  if (matches.length < 4) return null
+  const rows = matches.flatMap(({ from, to }) => equations(from, to))
+  // Normal equations: (AᵀA) h = Aᵀb, as an 8×9 augmented matrix.
+  const normal = Array.from({ length: 8 }, (_, i) =>
+    Array.from({ length: 9 }, (_, j) =>
+      rows.reduce((sum, row) => sum + row[i] * row[j], 0)
+    )
+  )
+  const solution = solve(normal)
   return solution && [...solution, 1]
 }
 

@@ -28,8 +28,10 @@ import {
   viewportToWall,
   wallToViewport
 } from '../lib/mapping'
+import { MARKER_MODULES, markerCells } from '../lib/markers'
 import { persisted } from '../lib/persisted'
 import { RATIOS, fitCorners, projection, useViewport } from '../lib/projection'
+import { useCalibration, type CalibrationMethod } from '../lib/use-calibration'
 import Projection from './Projection.vue'
 
 const PATTERN_HEIGHT = 900
@@ -76,6 +78,18 @@ const frameToViewport = computed(() =>
 
 const activeCorners = computed(() =>
   ui.mode === 'beamer' ? tapePx.value : cameraPx.value
+)
+
+const calibration = useCalibration({ tracking, viewport, toWall, toViewport })
+
+// In modules: the tile is the black square plus one white module all around.
+const markerShapes = computed(() =>
+  calibration.tiles.value.map(tile => ({
+    ...tile,
+    cells: markerCells(tile.id)
+      .map(({ x, y }) => `M${x + 1} ${y + 1}h1v1h-1z`)
+      .join('')
+  }))
 )
 
 // The active quad comes last so its handles are drawn on top.
@@ -152,6 +166,11 @@ function moveCameraCorner(index: number, to: Point) {
   if (isConvexQuad(next) && next.every(c => isProjectable(view, c))) {
     cameraPlacement.corners = next
   }
+}
+
+function toggleCalibration(method: CalibrationMethod) {
+  if (calibration.state.method === method) calibration.cancel()
+  else calibration.start(method)
 }
 
 function reset() {
@@ -270,6 +289,28 @@ function createPane(container: HTMLElement): Pane {
   cameraFolder.addBinding(cameraView, 'opacity', { min: 0, max: 1, step: 0.05 })
   cameraFolder.addBinding(cameraView, 'skeleton')
 
+  const auto = cameraFolder.addFolder({ title: 'auto-calibrate' })
+  const methods: [CalibrationMethod, string][] = [
+    ['markers', 'from projected markers'],
+    ['touch', 'by touching 4 dots']
+  ]
+  for (const [method, title] of methods) {
+    const button = auto.addButton({ title })
+    button.on('click', () => toggleCalibration(method))
+    watchEffect(() => {
+      button.title = calibration.state.method === method ? 'cancel' : title
+    })
+  }
+  auto.addBinding(calibration.state, 'status', {
+    // No label: the messages need the pane's full width.
+    label: null as never,
+    readonly: true,
+    multiline: true,
+    rows: 3
+  })
+  // Nothing in the beamer folder is safe to change mid-calibration.
+  mode.on('change', calibration.cancel)
+
   const showModeFolder = () => {
     beamer.hidden = ui.mode !== 'beamer'
     cameraFolder.hidden = ui.mode !== 'camera'
@@ -309,7 +350,7 @@ onUnmounted(() => {
   <Projection :width="pattern.width" :height="pattern.height">
     <!-- Beamer only: the camera would film it back into the feed. -->
     <svg
-      v-show="ui.mode === 'beamer'"
+      v-show="ui.mode === 'beamer' && !calibration.state.method"
       class="pattern"
       :width="pattern.width"
       :height="pattern.height"
@@ -356,7 +397,12 @@ onUnmounted(() => {
 
     <template #overlay>
       <video
-        v-if="ui.mode === 'camera' && cameraView.video && feedTransform"
+        v-if="
+          ui.mode === 'camera' &&
+          cameraView.video &&
+          feedTransform &&
+          !calibration.state.method
+        "
         ref="feed"
         class="feed"
         :style="{
@@ -370,7 +416,12 @@ onUnmounted(() => {
       />
 
       <svg
-        v-if="ui.mode === 'camera' && cameraView.skeleton && skeleton"
+        v-if="
+          ui.mode === 'camera' &&
+          cameraView.skeleton &&
+          skeleton &&
+          !calibration.state.method
+        "
         class="skeleton"
         :width="viewport.width"
         :height="viewport.height"
@@ -385,7 +436,56 @@ onUnmounted(() => {
         />
       </svg>
 
-      <svg class="handles" :width="viewport.width" :height="viewport.height">
+      <!-- Nothing else is shown with the markers: the camera has to read them. -->
+      <svg
+        v-if="calibration.state.method === 'markers'"
+        class="markers"
+        :width="viewport.width"
+        :height="viewport.height"
+        shape-rendering="crispEdges"
+      >
+        <g
+          v-for="tile in markerShapes"
+          :key="tile.id"
+          :transform="`translate(${tile.x} ${tile.y}) scale(${tile.module})`"
+        >
+          <rect :width="MARKER_MODULES + 2" :height="MARKER_MODULES + 2" fill="#fff" />
+          <rect x="1" y="1" :width="MARKER_MODULES" :height="MARKER_MODULES" fill="#000" />
+          <path :d="tile.cells" fill="#fff" />
+        </g>
+      </svg>
+
+      <svg
+        v-if="calibration.state.method === 'touch' && calibration.targets.value"
+        class="touch"
+        :width="viewport.width"
+        :height="viewport.height"
+      >
+        <g
+          v-for="(target, i) in calibration.targets.value"
+          :key="i"
+          :class="{
+            done: i < calibration.state.step,
+            current: i === calibration.state.step
+          }"
+          :transform="`translate(${target.x} ${target.y})`"
+        >
+          <circle r="60" class="ring" />
+          <circle
+            v-if="i === calibration.state.step"
+            :r="60 * calibration.state.hold"
+            class="fill"
+          />
+          <text y="12">{{ i + 1 }}</text>
+        </g>
+      </svg>
+
+      <svg
+        v-if="!calibration.state.method"
+        class="handles"
+        :width="viewport.width"
+        :height="viewport.height"
+      >
         <template v-for="quad in quads" :key="quad.mode">
           <g
             v-for="(corner, i) in quad.corners ?? []"
@@ -432,6 +532,8 @@ onUnmounted(() => {
 }
 
 .skeleton,
+.markers,
+.touch,
 .handles {
   position: absolute;
   inset: 0;
@@ -447,6 +549,41 @@ onUnmounted(() => {
 
 .skeleton circle {
   fill: #fff;
+}
+
+.touch g {
+  opacity: 0.25;
+}
+
+.touch g.done,
+.touch g.current {
+  opacity: 1;
+}
+
+.touch .ring {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 6;
+}
+
+.touch .done .ring {
+  fill: #2ee6d6;
+  stroke: #2ee6d6;
+}
+
+.touch .fill {
+  fill: #ff4d8d;
+}
+
+.touch text {
+  fill: #fff;
+  font: 600 36px sans-serif;
+  text-anchor: middle;
+  user-select: none;
+}
+
+.touch .done text {
+  fill: #000;
 }
 
 .handle {
