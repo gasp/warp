@@ -317,13 +317,21 @@ function createPane(container: HTMLElement): Pane {
       button.title = calibration.state.method === method ? 'cancel' : title
     })
   }
-  auto.addBinding(calibration.state, 'status', {
-    // No label: the messages need the pane's full width.
-    label: null as never,
+  const status = auto.addBinding(calibration.state, 'status', {
     readonly: true,
     multiline: true,
-    rows: 3
+    rows: 3,
+    // Polling rewrites the pane, which closes any open list: refresh on change.
+    interval: 0
   })
+  // No label: the messages need the pane's full width. Set here because a
+  // null `label` among the options makes Tweakpane drop them all, `interval`
+  // included.
+  status.label = null
+  watch(
+    () => calibration.state.status,
+    () => status.refresh()
+  )
   // Nothing in the beamer folder is safe to change mid-calibration.
   mode.on('change', calibration.cancel)
 
