@@ -113,6 +113,7 @@ export function useCamera() {
   const poses = shallowRef<NormalizedLandmark[][]>([])
 
   // Detection reads this element, so it runs whatever the view does with its own.
+  // Also returned, for whoever needs the pixels themselves.
   const video = document.createElement('video')
   video.muted = true
   video.playsInline = true
@@ -234,7 +235,7 @@ export function useCamera() {
     landmarker = null
   })
 
-  return { camera, stream, poses, start, stop }
+  return { camera, stream, poses, video, start, stop }
 }
 
 export type Camera = ReturnType<typeof useCamera>

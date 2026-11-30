@@ -46,7 +46,10 @@ export const viewportToWall = (tapePx: Quad) =>
  * The part of the frame, normalized like MediaPipe landmarks, whose corners
  * are the placement's corners.
  */
-export function cameraCrop({ mirrored, zoom }: CameraPlacement): Quad {
+export function cameraCrop({
+  mirrored,
+  zoom
+}: Pick<CameraPlacement, 'mirrored' | 'zoom'>): Quad {
   const near = 0.5 - 0.5 / zoom
   const far = 0.5 + 0.5 / zoom
   const crop: Quad = [
