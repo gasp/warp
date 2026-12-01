@@ -39,8 +39,8 @@ const PATTERN_HEIGHT = 900
 const FEED_SIZE = 1000
 // With object-fit: fill, the FEED_SIZE box shows exactly the camera frame.
 const FEED_TO_FRAME = [1 / FEED_SIZE, 0, 0, 0, 1 / FEED_SIZE, 0, 0, 0, 1]
-/** Height of the touch calibration's camera view, of the viewport's shorter side. */
-const INSET_HEIGHT = 0.3
+/** Width of the touch calibration's camera view, in its own units. */
+const INSET_WIDTH = 280
 const ARROWS: Record<string, Point> = {
   ArrowLeft: { x: -1, y: 0 },
   ArrowRight: { x: 1, y: 0 },
@@ -62,6 +62,8 @@ const cameraView = persisted('warp:placements-view', {
 const paneContainer = ref<HTMLElement | null>(null)
 const feed = ref<HTMLVideoElement | null>(null)
 const insetFeed = ref<HTMLVideoElement | null>(null)
+/** Where the camera view goes in the pane, under the calibration status. */
+const insetSlot = ref<HTMLElement | null>(null)
 // Width over height of the camera frame, once the camera reports it.
 const frameAspect = ref(4 / 3)
 const updateFrameAspect = () => {
@@ -162,24 +164,15 @@ watchEffect(
 )
 
 /**
- * Touch calibration: the camera's own view of the body, centred on the tape
- * between the dots. It shows whether a hand is seen as pointing, without
- * going through the camera placement that is being measured, which would
- * send the hand to the wrong place whenever that placement is off.
+ * Touch calibration: the camera's own view of the body, shown in the pane. It
+ * tells whether a hand is seen as pointing, without going through the camera
+ * placement being measured, which would send the hand to the wrong place
+ * whenever that placement is off.
  */
 const touchInset = computed(() => {
   if (calibration.state.method !== 'touch') return null
-  const { width: vw, height: vh } = viewport.value
-  const height = Math.round(Math.min(vw, vh) * INSET_HEIGHT)
-  const width = Math.round(height * frameAspect.value)
-  const view = toViewport.value
-  const tapeCentre = { x: 0.5, y: 0.5 }
-  const centre =
-    view && isProjectable(view, tapeCentre)
-      ? applyHomography(view, tapeCentre)
-      : { x: vw / 2, y: vh / 2 }
-  const left = Math.min(Math.max(0, centre.x - width / 2), vw - width)
-  const top = Math.min(Math.max(0, centre.y - height / 2), vh - height)
+  const width = INSET_WIDTH
+  const height = Math.round(width / frameAspect.value)
 
   const pose = poses.value[0]
   const scale = (p: Point) => ({ x: p.x * width, y: p.y * height })
@@ -193,8 +186,6 @@ const touchInset = computed(() => {
     : ''
   const hand = pose && pointingHand(pose)
   return {
-    left,
-    top,
     width,
     height,
     points,
@@ -381,6 +372,9 @@ function createPane(container: HTMLElement): Pane {
   // null `label` among the options makes Tweakpane drop them all, `interval`
   // included.
   status.label = null
+  const slot = document.createElement('div')
+  status.element.after(slot)
+  insetSlot.value = slot
   watch(
     () => calibration.state.status,
     () => status.refresh()
@@ -421,6 +415,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   tracking.video.removeEventListener('resize', updateFrameAspect)
+  insetSlot.value = null
   pane?.dispose()
   pane = null
 })
@@ -561,38 +556,34 @@ onUnmounted(() => {
         </g>
       </svg>
 
-      <div
-        v-if="touchInset"
-        class="inset"
-        :style="{
-          left: `${touchInset.left}px`,
-          top: `${touchInset.top}px`,
-          width: `${touchInset.width}px`,
-          height: `${touchInset.height}px`
-        }"
-      >
-        <video ref="insetFeed" autoplay playsinline muted />
-        <svg :viewBox="`0 0 ${touchInset.width} ${touchInset.height}`">
-          <path :d="touchInset.bones" />
-          <circle
-            v-for="(point, i) in touchInset.points"
-            :key="i"
-            :cx="point.x"
-            :cy="point.y"
-            r="3"
-          />
-          <circle
-            v-if="touchInset.pointer"
-            class="pointer"
-            :cx="touchInset.pointer.x"
-            :cy="touchInset.pointer.y"
-            r="14"
-          />
-        </svg>
-        <span>{{
-          touchInset.pointer ? 'camera view: pointing' : 'camera view: reach out a hand'
-        }}</span>
-      </div>
+      <Teleport v-if="touchInset && insetSlot" :to="insetSlot">
+        <div
+          class="inset"
+          :style="{ aspectRatio: `${touchInset.width} / ${touchInset.height}` }"
+        >
+          <video ref="insetFeed" autoplay playsinline muted />
+          <svg :viewBox="`0 0 ${touchInset.width} ${touchInset.height}`">
+            <path :d="touchInset.bones" />
+            <circle
+              v-for="(point, i) in touchInset.points"
+              :key="i"
+              :cx="point.x"
+              :cy="point.y"
+              r="3"
+            />
+            <circle
+              v-if="touchInset.pointer"
+              class="pointer"
+              :cx="touchInset.pointer.x"
+              :cy="touchInset.pointer.y"
+              r="14"
+            />
+          </svg>
+          <span>{{
+            touchInset.pointer ? 'pointing' : 'reach out a hand'
+          }}</span>
+        </div>
+      </Teleport>
 
       <svg
         v-if="!calibration.state.method"
@@ -701,10 +692,11 @@ onUnmounted(() => {
 }
 
 .inset {
-  position: absolute;
+  position: relative;
+  margin: 4px 4px 0;
   overflow: hidden;
   pointer-events: none;
-  border: 2px solid #fff;
+  border-radius: 2px;
   background: #000;
 }
 
@@ -740,10 +732,10 @@ onUnmounted(() => {
 
 .inset span {
   position: absolute;
-  left: 8px;
-  bottom: 6px;
+  left: 6px;
+  bottom: 4px;
   color: #fff;
-  font: 600 14px sans-serif;
+  font: 600 11px sans-serif;
   text-shadow: 0 0 4px #000;
 }
 
@@ -789,5 +781,8 @@ onUnmounted(() => {
   right: 20px;
   top: 20px;
   width: 280px;
+  /* The touch calibration's camera view makes it taller than small screens. */
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
 }
 </style>
