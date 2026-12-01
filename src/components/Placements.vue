@@ -10,6 +10,7 @@ import {
   watch,
   watchEffect
 } from 'vue'
+import { pointingHand } from '../lib/calibration'
 import { addCameraButton, devices, useCamera } from '../lib/camera'
 import { cameraPlacement, tapeCorners } from '../lib/camera-placement'
 import type { Point } from '../lib/geometry'
@@ -38,6 +39,8 @@ const PATTERN_HEIGHT = 900
 const FEED_SIZE = 1000
 // With object-fit: fill, the FEED_SIZE box shows exactly the camera frame.
 const FEED_TO_FRAME = [1 / FEED_SIZE, 0, 0, 0, 1 / FEED_SIZE, 0, 0, 0, 1]
+/** Height of the touch calibration's camera view, of the viewport's shorter side. */
+const INSET_HEIGHT = 0.3
 const ARROWS: Record<string, Point> = {
   ArrowLeft: { x: -1, y: 0 },
   ArrowRight: { x: 1, y: 0 },
@@ -58,6 +61,13 @@ const cameraView = persisted('warp:placements-view', {
 })
 const paneContainer = ref<HTMLElement | null>(null)
 const feed = ref<HTMLVideoElement | null>(null)
+const insetFeed = ref<HTMLVideoElement | null>(null)
+// Width over height of the camera frame, once the camera reports it.
+const frameAspect = ref(4 / 3)
+const updateFrameAspect = () => {
+  const { videoWidth, videoHeight } = tracking.video
+  if (videoWidth && videoHeight) frameAspect.value = videoWidth / videoHeight
+}
 let pane: Pane | null = null
 
 const tapePx = computed(() => scaleQuad(projection.corners, viewport.value))
@@ -146,9 +156,52 @@ const skeleton = computed(() => {
 watchEffect(
   () => {
     if (feed.value) feed.value.srcObject = stream.value
+    if (insetFeed.value) insetFeed.value.srcObject = stream.value
   },
   { flush: 'post' }
 )
+
+/**
+ * Touch calibration: the camera's own view of the body, centred on the tape
+ * between the dots. It shows whether a hand is seen as pointing, without
+ * going through the camera placement that is being measured, which would
+ * send the hand to the wrong place whenever that placement is off.
+ */
+const touchInset = computed(() => {
+  if (calibration.state.method !== 'touch') return null
+  const { width: vw, height: vh } = viewport.value
+  const height = Math.round(Math.min(vw, vh) * INSET_HEIGHT)
+  const width = Math.round(height * frameAspect.value)
+  const view = toViewport.value
+  const tapeCentre = { x: 0.5, y: 0.5 }
+  const centre =
+    view && isProjectable(view, tapeCentre)
+      ? applyHomography(view, tapeCentre)
+      : { x: vw / 2, y: vh / 2 }
+  const left = Math.min(Math.max(0, centre.x - width / 2), vw - width)
+  const top = Math.min(Math.max(0, centre.y - height / 2), vh - height)
+
+  const pose = poses.value[0]
+  const scale = (p: Point) => ({ x: p.x * width, y: p.y * height })
+  const points = pose?.map(scale) ?? []
+  const bones = pose
+    ? PoseLandmarker.POSE_CONNECTIONS.map(({ start, end }) => {
+        const a = points[start]
+        const b = points[end]
+        return `M${a.x} ${a.y}L${b.x} ${b.y}`
+      }).join('')
+    : ''
+  const hand = pose && pointingHand(pose)
+  return {
+    left,
+    top,
+    width,
+    height,
+    points,
+    bones,
+    pointer: hand ? scale(hand) : null
+  }
+})
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -361,10 +414,13 @@ function createPane(container: HTMLElement): Pane {
 onMounted(() => {
   pane = createPane(paneContainer.value!)
   window.addEventListener('keydown', onKeydown)
+  tracking.video.addEventListener('resize', updateFrameAspect)
+  updateFrameAspect()
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  tracking.video.removeEventListener('resize', updateFrameAspect)
   pane?.dispose()
   pane = null
 })
@@ -505,6 +561,39 @@ onUnmounted(() => {
         </g>
       </svg>
 
+      <div
+        v-if="touchInset"
+        class="inset"
+        :style="{
+          left: `${touchInset.left}px`,
+          top: `${touchInset.top}px`,
+          width: `${touchInset.width}px`,
+          height: `${touchInset.height}px`
+        }"
+      >
+        <video ref="insetFeed" autoplay playsinline muted />
+        <svg :viewBox="`0 0 ${touchInset.width} ${touchInset.height}`">
+          <path :d="touchInset.bones" />
+          <circle
+            v-for="(point, i) in touchInset.points"
+            :key="i"
+            :cx="point.x"
+            :cy="point.y"
+            r="3"
+          />
+          <circle
+            v-if="touchInset.pointer"
+            class="pointer"
+            :cx="touchInset.pointer.x"
+            :cy="touchInset.pointer.y"
+            r="14"
+          />
+        </svg>
+        <span>{{
+          touchInset.pointer ? 'camera view: pointing' : 'camera view: reach out a hand'
+        }}</span>
+      </div>
+
       <svg
         v-if="!calibration.state.method"
         class="handles"
@@ -609,6 +698,53 @@ onUnmounted(() => {
 
 .touch .done text {
   fill: #000;
+}
+
+.inset {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  border: 2px solid #fff;
+  background: #000;
+}
+
+.inset video,
+.inset svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.inset video {
+  object-fit: fill;
+  opacity: 0.35;
+}
+
+.inset path {
+  fill: none;
+  stroke: #ff4d8d;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.inset circle {
+  fill: #fff;
+}
+
+.inset .pointer {
+  fill: none;
+  stroke: #2ee6d6;
+  stroke-width: 4;
+}
+
+.inset span {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  color: #fff;
+  font: 600 14px sans-serif;
+  text-shadow: 0 0 4px #000;
 }
 
 .handle {
