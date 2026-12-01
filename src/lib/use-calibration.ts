@@ -1,4 +1,11 @@
-import { computed, onScopeDispose, reactive, watch, type Ref } from 'vue'
+import {
+  computed,
+  onScopeDispose,
+  reactive,
+  shallowRef,
+  watch,
+  type Ref
+} from 'vue'
 import {
   TOUCH_TARGETS,
   averageQuads,
@@ -12,7 +19,7 @@ import {
 import type { Camera } from './camera'
 import { cameraPlacement } from './camera-placement'
 import type { Point } from './geometry'
-import { applyHomography, type Homography } from './homography'
+import { applyHomography, type Homography, type Quad } from './homography'
 import {
   isProjectable,
   mapQuad,
@@ -80,6 +87,11 @@ export function useCalibration(options: {
       : null
   })
 
+  /** Markers: the ones read in the last scan, in camera frame coordinates. */
+  const markersInView = shallowRef<Quad[]>([])
+  /** Touch: where the camera saw the hand on each dot captured so far. */
+  const captured = shallowRef<Point[]>([])
+
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('2d', { willReadFrequently: true })!
   let timer = 0
@@ -102,6 +114,8 @@ export function useCalibration(options: {
     state.hold = 0
     stable = []
     touched = []
+    markersInView.value = []
+    captured.value = []
     anchor = null
     leaving = null
     lastSeen = performance.now()
@@ -117,6 +131,7 @@ export function useCalibration(options: {
   function finish(status: string) {
     if (!state.method) return
     clearInterval(timer)
+    markersInView.value = []
     state.method = null
     state.hold = 0
     state.status = status
@@ -154,15 +169,17 @@ export function useCalibration(options: {
 
     const byId = new Map(tiles.value.map(tile => [tile.id, tile]))
     const matches: Match[] = []
-    let seen = 0
+    const read: Quad[] = []
     for (const marker of detectMarkers(frame)) {
       const tile = byId.get(marker.id)
       if (!tile) continue
-      seen++
+      read.push(marker.corners)
       marker.corners.forEach((camera, i) => {
         matches.push({ camera, wall: applyHomography(wall, tile.corners[i]) })
       })
     }
+    markersInView.value = read
+    const seen = read.length
 
     const now = performance.now()
     if (seen) lastSeen = now
@@ -248,6 +265,7 @@ export function useCalibration(options: {
     if (state.hold < 1) return
 
     touched.push(hand)
+    captured.value = [...touched]
     leaving = hand
     anchor = null
     state.hold = 0
@@ -268,5 +286,13 @@ export function useCalibration(options: {
 
   onScopeDispose(() => clearInterval(timer))
 
-  return { state, tiles, targets, start, cancel: () => finish('cancelled') }
+  return {
+    state,
+    tiles,
+    targets,
+    markersInView,
+    captured,
+    start,
+    cancel: () => finish('cancelled')
+  }
 }

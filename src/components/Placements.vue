@@ -10,7 +10,6 @@ import {
   watch,
   watchEffect
 } from 'vue'
-import { pointingHand } from '../lib/calibration'
 import { addCameraButton, devices, useCamera } from '../lib/camera'
 import { cameraPlacement, tapeCorners } from '../lib/camera-placement'
 import type { Point } from '../lib/geometry'
@@ -33,14 +32,13 @@ import { MARKER_MODULES, markerCells } from '../lib/markers'
 import { persisted } from '../lib/persisted'
 import { RATIOS, fitCorners, projection, useViewport } from '../lib/projection'
 import { useCalibration, type CalibrationMethod } from '../lib/use-calibration'
+import CalibrationPreview from './CalibrationPreview.vue'
 import Projection from './Projection.vue'
 
 const PATTERN_HEIGHT = 900
 const FEED_SIZE = 1000
 // With object-fit: fill, the FEED_SIZE box shows exactly the camera frame.
 const FEED_TO_FRAME = [1 / FEED_SIZE, 0, 0, 0, 1 / FEED_SIZE, 0, 0, 0, 1]
-/** Width of the touch calibration's camera view, in its own units. */
-const INSET_WIDTH = 280
 const ARROWS: Record<string, Point> = {
   ArrowLeft: { x: -1, y: 0 },
   ArrowRight: { x: 1, y: 0 },
@@ -61,15 +59,8 @@ const cameraView = persisted('warp:placements-view', {
 })
 const paneContainer = ref<HTMLElement | null>(null)
 const feed = ref<HTMLVideoElement | null>(null)
-const insetFeed = ref<HTMLVideoElement | null>(null)
-/** Where the camera view goes in the pane, under the calibration status. */
-const insetSlot = ref<HTMLElement | null>(null)
-// Width over height of the camera frame, once the camera reports it.
-const frameAspect = ref(4 / 3)
-const updateFrameAspect = () => {
-  const { videoWidth, videoHeight } = tracking.video
-  if (videoWidth && videoHeight) frameAspect.value = videoWidth / videoHeight
-}
+/** Where the calibration preview goes in the pane, under its status. */
+const previewSlot = ref<HTMLElement | null>(null)
 let pane: Pane | null = null
 
 const tapePx = computed(() => scaleQuad(projection.corners, viewport.value))
@@ -158,41 +149,9 @@ const skeleton = computed(() => {
 watchEffect(
   () => {
     if (feed.value) feed.value.srcObject = stream.value
-    if (insetFeed.value) insetFeed.value.srcObject = stream.value
   },
   { flush: 'post' }
 )
-
-/**
- * Touch calibration: the camera's own view of the body, shown in the pane. It
- * tells whether a hand is seen as pointing, without going through the camera
- * placement being measured, which would send the hand to the wrong place
- * whenever that placement is off.
- */
-const touchInset = computed(() => {
-  if (calibration.state.method !== 'touch') return null
-  const width = INSET_WIDTH
-  const height = Math.round(width / frameAspect.value)
-
-  const pose = poses.value[0]
-  const scale = (p: Point) => ({ x: p.x * width, y: p.y * height })
-  const points = pose?.map(scale) ?? []
-  const bones = pose
-    ? PoseLandmarker.POSE_CONNECTIONS.map(({ start, end }) => {
-        const a = points[start]
-        const b = points[end]
-        return `M${a.x} ${a.y}L${b.x} ${b.y}`
-      }).join('')
-    : ''
-  const hand = pose && pointingHand(pose)
-  return {
-    width,
-    height,
-    points,
-    bones,
-    pointer: hand ? scale(hand) : null
-  }
-})
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -220,11 +179,6 @@ function moveCameraCorner(index: number, to: Point) {
   if (isConvexQuad(next) && next.every(c => isProjectable(view, c))) {
     cameraPlacement.corners = next
   }
-}
-
-function toggleCalibration(method: CalibrationMethod) {
-  if (calibration.state.method === method) calibration.cancel()
-  else calibration.start(method)
 }
 
 function reset() {
@@ -310,7 +264,7 @@ function createPane(container: HTMLElement): Pane {
   })
 
   // Cross-multiplication: whichever side was measured gives the other one.
-  const sizeFolder = beamer.addFolder({ title: 'wall size (cm)' })
+  beamer.addBlade({ view: 'separator' })
   const size = persisted('warp:wall-size', { width: 160, height: 90 })
   let syncing = false
   const sync = (from: 'width' | 'height') => {
@@ -320,16 +274,21 @@ function createPane(container: HTMLElement): Pane {
     if (from === 'width') size.height = round((size.width * h) / w)
     else size.width = round((size.height * w) / h)
     syncing = true
-    sizeFolder.refresh()
+    beamer.refresh()
     syncing = false
   }
-  sizeFolder.addBinding(size, 'width', { min: 0, step: 0.1 }).on('change', () => sync('width'))
-  sizeFolder.addBinding(size, 'height', { min: 0, step: 0.1 }).on('change', () => sync('height'))
+  beamer
+    .addBinding(size, 'width', { label: 'wall width', min: 0, step: 0.1 })
+    .on('change', () => sync('width'))
+  beamer
+    .addBinding(size, 'height', { label: 'wall height', min: 0, step: 0.1 })
+    .on('change', () => sync('height'))
   ratio.on('change', () => sync('width'))
   sync('width')
 
   const cameraFolder = p.addFolder({ title: 'camera' })
   addCameraButton(cameraFolder, tracking)
+  cameraFolder.addBlade({ view: 'separator' })
   const device = cameraFolder.addBinding(devices, 'selected', {
     label: 'device',
     options: deviceOptions()
@@ -339,29 +298,38 @@ function createPane(container: HTMLElement): Pane {
     () => (device.options = deviceOptions())
   )
   cameraFolder.addBinding(cameraPlacement, 'mirrored')
-  // The handles stay put, so the feed grows around them: zoom, then align.
-  cameraFolder.addBinding(cameraPlacement, 'zoom', {
-    min: 1,
-    max: 4,
-    step: 0.1
+  cameraFolder.addBlade({ view: 'separator' })
+  // Auto starts the method; manual cancels. It goes back to manual by itself
+  // once the calibration ends, whether it worked or not.
+  const auto = reactive({
+    calibration: 'manual' as 'manual' | 'auto',
+    method: 'markers' as CalibrationMethod
   })
-  cameraFolder.addBinding(cameraView, 'video')
-  cameraFolder.addBinding(cameraView, 'opacity', { min: 0, max: 1, step: 0.05 })
-  cameraFolder.addBinding(cameraView, 'skeleton')
+  const calibrationMode = cameraFolder.addBinding(auto, 'calibration', {
+    options: { manual: 'manual', auto: 'auto' }
+  })
 
-  const auto = cameraFolder.addFolder({ title: 'auto-calibrate' })
-  const methods: [CalibrationMethod, string][] = [
-    ['markers', 'from projected markers'],
-    ['touch', 'by touching 4 dots']
+  // The handles stay put, so the feed grows around them: zoom, then align.
+  const manual = [
+    cameraFolder.addBinding(cameraPlacement, 'zoom', {
+      min: 1,
+      max: 4,
+      step: 0.1
+    }),
+    cameraFolder.addBinding(cameraView, 'video'),
+    cameraFolder.addBinding(cameraView, 'opacity', {
+      min: 0,
+      max: 1,
+      step: 0.05
+    }),
+    cameraFolder.addBinding(cameraView, 'skeleton')
   ]
-  for (const [method, title] of methods) {
-    const button = auto.addButton({ title })
-    button.on('click', () => toggleCalibration(method))
-    watchEffect(() => {
-      button.title = calibration.state.method === method ? 'cancel' : title
-    })
-  }
-  const status = auto.addBinding(calibration.state, 'status', {
+
+  const method = cameraFolder.addBinding(auto, 'method', {
+    options: { markers: 'markers', dots: 'touch' }
+  })
+
+  const status = cameraFolder.addBinding(calibration.state, 'status', {
     readonly: true,
     multiline: true,
     rows: 3,
@@ -374,7 +342,35 @@ function createPane(container: HTMLElement): Pane {
   status.label = null
   const slot = document.createElement('div')
   status.element.after(slot)
-  insetSlot.value = slot
+  previewSlot.value = slot
+
+  // The controls follow the running calibration; their refresh fires
+  // `change`, which must not start or cancel anything.
+  let syncingAuto = false
+  const syncAuto = () => {
+    const running = calibration.state.method
+    syncingAuto = true
+    auto.calibration = running ? 'auto' : 'manual'
+    if (running) auto.method = running
+    calibrationMode.refresh()
+    method.refresh()
+    syncingAuto = false
+    const isAuto = auto.calibration === 'auto'
+    manual.forEach(b => (b.hidden = isAuto))
+    method.hidden = status.hidden = !isAuto
+    slot.hidden = !isAuto
+  }
+  // Starting cancels whatever runs, so picking another method restarts.
+  const run = () => {
+    if (syncingAuto) return
+    if (auto.calibration === 'auto') calibration.start(auto.method)
+    else calibration.cancel()
+    syncAuto()
+  }
+  calibrationMode.on('change', run)
+  method.on('change', run)
+  watch(() => calibration.state.method, syncAuto)
+  syncAuto()
   watch(
     () => calibration.state.status,
     () => status.refresh()
@@ -408,14 +404,11 @@ function createPane(container: HTMLElement): Pane {
 onMounted(() => {
   pane = createPane(paneContainer.value!)
   window.addEventListener('keydown', onKeydown)
-  tracking.video.addEventListener('resize', updateFrameAspect)
-  updateFrameAspect()
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
-  tracking.video.removeEventListener('resize', updateFrameAspect)
-  insetSlot.value = null
+  previewSlot.value = null
   pane?.dispose()
   pane = null
 })
@@ -556,33 +549,14 @@ onUnmounted(() => {
         </g>
       </svg>
 
-      <Teleport v-if="touchInset && insetSlot" :to="insetSlot">
-        <div
-          class="inset"
-          :style="{ aspectRatio: `${touchInset.width} / ${touchInset.height}` }"
-        >
-          <video ref="insetFeed" autoplay playsinline muted />
-          <svg :viewBox="`0 0 ${touchInset.width} ${touchInset.height}`">
-            <path :d="touchInset.bones" />
-            <circle
-              v-for="(point, i) in touchInset.points"
-              :key="i"
-              :cx="point.x"
-              :cy="point.y"
-              r="3"
-            />
-            <circle
-              v-if="touchInset.pointer"
-              class="pointer"
-              :cx="touchInset.pointer.x"
-              :cy="touchInset.pointer.y"
-              r="14"
-            />
-          </svg>
-          <span>{{
-            touchInset.pointer ? 'pointing' : 'reach out a hand'
-          }}</span>
-        </div>
+      <Teleport v-if="calibration.state.method && previewSlot" :to="previewSlot">
+        <CalibrationPreview
+          :stream="stream"
+          :method="calibration.state.method"
+          :pose="poses[0]"
+          :markers="calibration.markersInView.value"
+          :captured="calibration.captured.value"
+        />
       </Teleport>
 
       <svg
@@ -691,54 +665,6 @@ onUnmounted(() => {
   fill: #000;
 }
 
-.inset {
-  position: relative;
-  margin: 4px 4px 0;
-  overflow: hidden;
-  pointer-events: none;
-  border-radius: 2px;
-  background: #000;
-}
-
-.inset video,
-.inset svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.inset video {
-  object-fit: fill;
-  opacity: 0.35;
-}
-
-.inset path {
-  fill: none;
-  stroke: #ff4d8d;
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.inset circle {
-  fill: #fff;
-}
-
-.inset .pointer {
-  fill: none;
-  stroke: #2ee6d6;
-  stroke-width: 4;
-}
-
-.inset span {
-  position: absolute;
-  left: 6px;
-  bottom: 4px;
-  color: #fff;
-  font: 600 11px sans-serif;
-  text-shadow: 0 0 4px #000;
-}
-
 .handle {
   pointer-events: all;
   cursor: grab;
@@ -781,7 +707,7 @@ onUnmounted(() => {
   right: 20px;
   top: 20px;
   width: 280px;
-  /* The touch calibration's camera view makes it taller than small screens. */
+  /* The calibration preview makes it taller than small screens. */
   max-height: calc(100% - 40px);
   overflow-y: auto;
 }
