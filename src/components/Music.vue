@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { Pane, type ButtonApi } from 'tweakpane'
+import { Pane } from 'tweakpane'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { getDistance, getAngle } from '../lib/geometry'
+import {
+  AudioPlayerPluginBundle,
+  type AudioPlayerApi
+} from '../lib/tweakpane-audio-player'
 
 const WIDTH = 500
 const HEIGHT = 500
 const TAU = Math.PI * 2
+const SOURCE = `${import.meta.env.BASE_URL}warp-cut-whoopwhoop.ogg`
 
 const config = {
   waveFactor: 16
@@ -15,40 +20,31 @@ const canvas = ref<HTMLCanvasElement | null>(null)
 const paneContainer = ref<HTMLElement | null>(null)
 
 let pane: Pane | null = null
-let playButton: ButtonApi | null = null
 let audioContext: AudioContext | null = null
-type PlayState = 'idle' | 'playing' | 'paused' | 'ended'
-let playState: PlayState = 'idle'
 let frame = 0
-let drawLoop: (() => void) | null = null
+let drawFrame: (() => void) | null = null
 
-function setPlayState(state: PlayState) {
-  playState = state
-  if (playButton) playButton.title = state === 'playing' ? 'pause' : 'play'
+function loop() {
+  drawFrame?.()
+  frame = requestAnimationFrame(loop)
 }
 
-function togglePlay() {
-  switch (playState) {
-    case 'idle':
-    case 'ended':
-      start()
-      break
-    case 'playing':
-      cancelAnimationFrame(frame)
-      audioContext!.suspend()
-      setPlayState('paused')
-      break
-    case 'paused': {
-      const ctx = audioContext!
-      ctx.resume().then(() => {
-        // a restart or a second click can land while resume() is pending
-        if (audioContext !== ctx || playState !== 'paused') return
-        setPlayState('playing')
-        drawLoop?.()
-      })
-      break
-    }
+function stopLoop() {
+  cancelAnimationFrame(frame)
+}
+
+/** Routes the player's audio through an analyser, once, on the first play (audio needs a user gesture). */
+function connect(audio: HTMLAudioElement) {
+  if (audioContext) {
+    audioContext.resume()
+    return
   }
+  audioContext = new AudioContext()
+  const source = audioContext.createMediaElementSource(audio)
+  const analyserNode = audioContext.createAnalyser()
+  source.connect(audioContext.destination)
+  source.connect(analyserNode)
+  drawFrame = analyzer(analyserNode)
 }
 
 function padSpace(n: number) {
@@ -57,40 +53,10 @@ function padSpace(n: number) {
   return ' '.repeat(7 - l) + s
 }
 
-function start() {
+function analyzer(analyserNode: AnalyserNode) {
   let frameI = 0
-  cancelAnimationFrame(frame)
-  drawLoop = null
-  audioContext?.close()
-  const ctx = new AudioContext()
-  audioContext = ctx
-  setPlayState('playing')
   const canvasContext = canvas.value!.getContext('2d')!
-  const source = ctx.createBufferSource()
-  // TODO: we may add some gain here
-  const analyserNode = ctx.createAnalyser()
-
-  // mute the audio
-  source.connect(ctx.destination)
-  source.connect(analyserNode)
-  fetch('public/warp-cut-whoopwhoop.ogg')
-    .then(response => response.arrayBuffer())
-    .then(binAudio => ctx.decodeAudioData(binAudio))
-    .then(buffer => {
-      // the tab was left, or play restarted, while the sample was loading
-      if (audioContext !== ctx) return
-      source.buffer = buffer
-      source.loop = false
-      source.onended = () => {
-        if (audioContext !== ctx) return
-        cancelAnimationFrame(frame)
-        setPlayState('ended')
-      }
-      source.start()
-      analyzer()
-    })
-
-  function analyzer() {
+  {
 
     analyserNode.fftSize = 512;
     const bufferLength = analyserNode.frequencyBinCount
@@ -215,19 +181,28 @@ function start() {
 
       canvasContext.fillText(padSpace(frameI), 450, 10)
       frameI++
-      frame = requestAnimationFrame(draw)
     }
 
-    drawLoop = draw
-    // a pause can land while the sample is loading; resuming starts the loop
-    if (playState === 'playing') draw()
+    return draw
   }
 }
 
 function createPane(container: HTMLElement): Pane {
   const p = new Pane({ container, title: 'Music' })
-  playButton = p.addButton({ title: 'play' })
-  playButton.on('click', togglePlay)
+  p.registerPlugin(AudioPlayerPluginBundle)
+  const player = p.addBlade({
+    view: 'audio-player',
+    label: 'track',
+    source: SOURCE
+  }) as AudioPlayerApi
+  const { audio } = player
+  audio.addEventListener('play', () => {
+    connect(audio)
+    stopLoop()
+    loop()
+  })
+  audio.addEventListener('pause', stopLoop)
+  audio.addEventListener('ended', stopLoop)
   p.addBinding(config, 'waveFactor', {
     label: 'wave amplitude',
     min: 0,
@@ -235,9 +210,7 @@ function createPane(container: HTMLElement): Pane {
     step: 1
   }).on('change', () => {
     // the draw loop is stopped while paused: redraw one frame to show the change
-    if (playState === 'playing' || !drawLoop) return
-    drawLoop()
-    cancelAnimationFrame(frame)
+    if (audio.paused) drawFrame?.()
   })
   return p
 }
@@ -247,12 +220,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  cancelAnimationFrame(frame)
-  audioContext?.close()
-  audioContext = null
+  stopLoop()
+  drawFrame = null
   pane?.dispose()
   pane = null
-  playButton = null
+  audioContext?.close()
+  audioContext = null
 })
 </script>
 <template>
